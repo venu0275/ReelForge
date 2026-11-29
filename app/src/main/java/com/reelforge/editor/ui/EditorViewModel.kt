@@ -4632,6 +4632,18 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         return ExportLog.report(ctx, version)
     }
 
+    /** Whether any export has been recorded on this phone, so there is a report to share. */
+    fun hasExportReport(): Boolean = ExportLog.hasEntries(ctx)
+
+    /** Opens the share menu with the export report (WhatsApp, Gmail, …). */
+    fun shareExportReport(from: android.content.Context) {
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+            .setType("text/plain")
+            .putExtra(android.content.Intent.EXTRA_SUBJECT, "CutMitra export problem")
+            .putExtra(android.content.Intent.EXTRA_TEXT, exportReport())
+        from.startActivity(android.content.Intent.createChooser(send, "Share export report"))
+    }
+
     fun dismissExport() {
         if (export !is ExportState.Running) export = ExportState.Idle
     }

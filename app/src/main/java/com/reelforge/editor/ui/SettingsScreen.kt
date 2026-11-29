@@ -92,7 +92,11 @@ fun SettingsScreen(vm: EditorViewModel) {
         Toggle("Use HEVC (smaller files, if the phone supports it)", s.exportHevc) { on ->
             vm.updateSettings { it.copy(exportHevc = on) }
         }
-        Note("Sizes this phone cannot produce are left out of the Export window automatically.")
+        Note("Exports are 480p, 720p or 1080p on every phone.")
+        Note("Export not finishing on this phone? Share the export report with the developer: it says " +
+            "which phone this is, the settings, and where the export stopped. It holds no videos or file names.")
+        val reportContext = androidx.compose.ui.platform.LocalContext.current
+        TextButton(onClick = { vm.shareExportReport(reportContext) }) { Text("Share export report") }
 
         Section("Downloads")
         Note("Fonts, stickers and music from the Store use ${vm.downloadSizeLabel} on this phone.")

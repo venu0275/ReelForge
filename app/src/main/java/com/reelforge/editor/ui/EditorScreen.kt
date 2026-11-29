@@ -2614,6 +2614,14 @@ private fun ExportDialog(vm: EditorViewModel, project: Project, onClose: () -> U
                                 ". 60 fps is smoother only for clips filmed at 60 fps.",
                             style = MaterialTheme.typography.bodySmall,
                         )
+                        // After a cancelled or stuck export the Failed screen (with its Share
+                        // report button) never shows, so the report is offered here too.
+                        val hasReport = remember { vm.hasExportReport() }
+                        if (hasReport) {
+                            TextButton(onClick = { vm.shareExportReport(context) }) {
+                                Text("Problem exporting? Share report", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                     }
                     is ExportState.Running -> {
                         if (vm.exportAttempt > 1) {
@@ -2669,14 +2677,10 @@ private fun ExportDialog(vm: EditorViewModel, project: Project, onClose: () -> U
                         .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     context.startActivity(android.content.Intent.createChooser(send, "Share video"))
                 }) { Text("Share") }
-                is ExportState.Failed -> WideOutlinedButton(onClick = {
-                    // Lets the user send what happened on their phone to the developer.
-                    val send = android.content.Intent(android.content.Intent.ACTION_SEND)
-                        .setType("text/plain")
-                        .putExtra(android.content.Intent.EXTRA_SUBJECT, "CutMitra export problem")
-                        .putExtra(android.content.Intent.EXTRA_TEXT, vm.exportReport())
-                    context.startActivity(android.content.Intent.createChooser(send, "Share report"))
-                }) { Text("Share report") }
+                // Lets the user send what happened on their phone to the developer.
+                is ExportState.Failed -> WideOutlinedButton(onClick = { vm.shareExportReport(context) }) {
+                    Text("Share report")
+                }
             }
         },
         dismissButton = {

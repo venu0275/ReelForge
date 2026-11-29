@@ -40,6 +40,8 @@ object ExportLog {
         }
     }
 
+    fun hasEntries(context: Context): Boolean = runCatching { file(context).length() > 0 }.getOrDefault(false)
+
     /** The report a user can share: app version, phone, and the most recent log lines. */
     fun report(context: Context, appVersion: String): String {
         val lines = runCatching { file(context).readLines() }.getOrDefault(emptyList())
