@@ -4422,7 +4422,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
      * 30 fps. Exports with video layers are always retried, as they occasionally fail at
      * start-up inside Media3.
      */
-    private fun runExport(p: Project, shortSide: Int, quality: Int, fps: Int, hevc: Boolean, attempt: Int) {
+    private fun runExport(
+        p: Project,
+        shortSide: Int,
+        quality: Int,
+        fps: Int,
+        hevc: Boolean,
+        attempt: Int,
+        softwareDecoding: Boolean = false,
+    ) {
         val output = File(ctx.cacheDir, "export_${System.currentTimeMillis()}.mp4")
         val attemptStarted = SystemClock.elapsedRealtime()
         exportAttempt = attempt
@@ -4430,12 +4438,22 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         ExportLog.add(
             ctx,
             "Export try $attempt/$MAX_EXPORT_ATTEMPTS: ${shortSide}p ${fps}fps ${if (hevc) "H.265" else "H.264"} " +
+                (if (softwareDecoding) "software decoding " else "") +
                 "quality $quality · ${p.durationMs / 1000}s · ${p.clips.size} clips ($photos photos) · " +
                 "${p.videoLayers.size} video layers · ${p.texts.size} texts · ${p.layers.size} picture layers",
         )
 
         /** Tries again with safer settings, or shows [failure] when no tries are left. */
-        fun failed(retryable: Boolean, failure: String, reason: String, cause: Throwable?, shrink: Boolean = false) {
+        // [hung]: the export stopped moving (muxer timeout or stall) rather than failing outright,
+        // the sign of a stuck hardware decoder; the next try decodes in software.
+        fun failed(
+            retryable: Boolean,
+            failure: String,
+            reason: String,
+            cause: Throwable?,
+            shrink: Boolean = false,
+            hung: Boolean = false,
+        ) {
             output.delete()
             transformer = null
             android.util.Log.e(
@@ -4457,7 +4475,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 viewModelScope.launch {
                     delay(500) // let the failed attempt release its encoders and decoders
                     if (export is ExportState.Running) {
-                        runExport(p, nextShortSide, quality, nextFps, hevc = false, attempt = next)
+                        runExport(
+                            p, nextShortSide, quality, nextFps, hevc = false, attempt = next,
+                            softwareDecoding = softwareDecoding || hung,
+                        )
                     }
                 }
             } else {
@@ -4512,6 +4533,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     failure = ExportErrors.message(exportException),
                     reason = exportException.errorCodeName,
                     cause = exportException,
+                    hung = exportException.errorCode == ExportException.ERROR_CODE_MUXING_TIMEOUT,
                 )
             }
         }
@@ -4540,7 +4562,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 if (export !is ExportState.Running) return@launch // cancelled while preparing
                 val (outWidth, outHeight) = ExportManager.outputSize(p.aspect, shortSide)
                 val t = ExportManager.createTransformer(
-                    ctx, listener, ExportManager.bitrate(outWidth, outHeight, quality, fps, hevc), hevc,
+                    ctx, listener, ExportManager.bitrate(outWidth, outHeight, quality, fps, hevc), hevc, softwareDecoding,
                 )
                 transformer = t
                 t.start(composition, output.absolutePath)
@@ -4572,7 +4594,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     if (stall.check(if (known) holder.progress else -1)) {
                         // Stuck for minutes: stop it (cancel does not call onError) and retry.
                         runCatching { t.cancel() }
-                        failed(true, ExportErrors.STALLED_MESSAGE, "stalled at ${holder.progress}%", null)
+                        failed(true, ExportErrors.STALLED_MESSAGE, "stalled at ${holder.progress}%", null, hung = true)
                         break
                     }
                     delay(300)

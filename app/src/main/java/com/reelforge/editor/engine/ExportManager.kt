@@ -134,8 +134,18 @@ object ExportManager {
         listener: Transformer.Listener,
         videoBitrate: Int,
         hevc: Boolean = false,
+        softwareDecoding: Boolean = false,
     ): Transformer =
         transformerBuilder(context)
+            .apply {
+                if (softwareDecoding) {
+                    setAssetLoaderFactory(
+                        androidx.media3.transformer.DefaultAssetLoaderFactory(
+                            context, softwareFirstDecoders(context), androidx.media3.common.util.Clock.DEFAULT,
+                        ),
+                    )
+                }
+            }
             .setVideoMimeType(if (hevc) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264)
             .setAudioMimeType(MimeTypes.AUDIO_AAC)
             .setEncoderFactory(
@@ -146,6 +156,22 @@ object ExportManager {
                     .build()
             )
             .addListener(listener)
+            .build()
+
+    /**
+     * Decoders that prefer Android's own software decoder over the phone's hardware one. Used
+     * when an export got stuck: some phones' hardware decoders stall at a cut (at the same point
+     * on every try), and the software decoder does not depend on the phone's hardware. Slower,
+     * but it gets the video out. The hardware decoders stay in the list as a fallback.
+     */
+    private fun softwareFirstDecoders(context: Context): androidx.media3.transformer.DefaultDecoderFactory =
+        androidx.media3.transformer.DefaultDecoderFactory.Builder(context)
+            .setEnableDecoderFallback(true)
+            .setMediaCodecSelector { mimeType, requiresSecure, requiresTunneling ->
+                androidx.media3.exoplayer.mediacodec.MediaCodecUtil
+                    .getDecoderInfos(mimeType, requiresSecure, requiresTunneling)
+                    .sortedByDescending { it.softwareOnly }
+            }
             .build()
 
     private class OverlaySpec(

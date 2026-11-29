@@ -107,7 +107,12 @@ class ExportDeviceTest {
         return outcome
     }
 
-    private fun exportOnce(project: Project, shortSide: Int, timeoutSec: Long): Outcome {
+    private fun exportOnce(
+        project: Project,
+        shortSide: Int,
+        timeoutSec: Long,
+        softwareDecoding: Boolean = false,
+    ): Outcome {
         val output = File(context.cacheDir, "out_${System.nanoTime()}.mp4")
         val latch = CountDownLatch(1)
         var error: Exception? = null
@@ -130,7 +135,9 @@ class ExportDeviceTest {
                     latch.countDown()
                 }
             }
-            val t = ExportManager.createTransformer(context, listener, ExportManager.bitrate(width, height, 1))
+            val t = ExportManager.createTransformer(
+                context, listener, ExportManager.bitrate(width, height, 1), softwareDecoding = softwareDecoding,
+            )
             transformer = t
             t.start(composition, output.absolutePath)
         }
@@ -1224,6 +1231,27 @@ class ExportDeviceTest {
         if (error is ExportException) fail("export failed with ${error.errorCodeName}: ${error.message}")
         if (error != null) fail("export failed: $error")
         assertNear("duration", expected, inspect(outcome.file!!).durationMs, 1_000)
+    }
+
+    /**
+     * The fallback used after an export got stuck: software video decoding. It must handle what
+     * a normal export does: split pieces with cuts away from keyframes, a photo, and sound.
+     */
+    @Test
+    fun softwareDecodingFallback_exportsSplitPiecesAndPhotos() {
+        var project = Project(name = "software", clips = listOf(videoClip(longGopVideo(20_000, 10f))))
+        for (at in listOf(3_500L, 7_200L, 12_900L)) project = ProjectOps.split(project, at) ?: project
+        project = ProjectOps.delete(project, project.clips[1].id)
+        project = project.copy(clips = project.clips + imageClip(photo("sw_photo", 640, 360, Color.MAGENTA), 2_000))
+        val expected = project.durationMs
+        val outcome = exportOnce(project, shortSide = 720, timeoutSec = 600, softwareDecoding = true)
+        val error = outcome.error
+        if (error is ExportException) fail("export failed with ${error.errorCodeName}: ${error.message}")
+        if (error != null) fail("export failed: $error")
+        log("PERF software decoding export of ${expected / 1000} s took ${outcome.millis} ms")
+        val info = inspect(outcome.file!!)
+        assertNear("duration", expected, info.durationMs, 1_000)
+        assertTrue("has sound", info.hasAudio)
     }
 
     /** Positive: a project whose files are all there passes the check before export. */
