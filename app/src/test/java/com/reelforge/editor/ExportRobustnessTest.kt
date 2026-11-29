@@ -93,4 +93,45 @@ class ExportRobustnessTest {
         assertTrue(base.copy(exportSide = 480).sanitized().exportSide == 480)
         assertTrue(base.copy(exportSide = 1080).sanitized().exportSide == 1080)
     }
+
+    private fun video(uri: String = "file:///v.mp4") = com.reelforge.editor.model.Clip(
+        uri = uri, type = com.reelforge.editor.model.ClipType.VIDEO, sourceDurationMs = 60_000,
+    )
+
+    private fun splitAt(vararg at: Long): com.reelforge.editor.model.Project {
+        var p = com.reelforge.editor.model.Project(name = "p", clips = listOf(video()))
+        for (t in at) p = com.reelforge.editor.model.ProjectOps.split(p, t) ?: p
+        return p
+    }
+
+    @Test
+    fun mergeContinuousPieces_joinsPlainSplitsBackIntoOne() {
+        val p = splitAt(10_000, 20_000, 30_000)
+        assertTrue(p.clips.size == 4)
+        val merged = ExportManager.mergeContinuousPieces(p)
+        assertTrue("one piece, got ${merged.clips.size}", merged.clips.size == 1)
+        assertTrue(merged.clips[0].trimStartMs == 0L && merged.clips[0].trimEndMs == 60_000L)
+        assertTrue("same length", merged.durationMs == p.durationMs)
+    }
+
+    @Test
+    fun mergeContinuousPieces_keepsCutsWhereSomethingWasRemovedOrChanged() {
+        val p = splitAt(10_000, 20_000, 30_000, 40_000)
+        // Piece 2 deleted: 0-10 and 20-30 are no longer back to back.
+        val deleted = com.reelforge.editor.model.ProjectOps.delete(p, p.clips[1].id)
+        val m1 = ExportManager.mergeContinuousPieces(deleted)
+        assertTrue("0-10 | 20-60, got ${m1.clips.map { "${it.trimStartMs}-${it.trimEndMs}" }}", m1.clips.size == 2)
+        assertTrue(m1.durationMs == deleted.durationMs)
+        // A piece with a different volume stays separate.
+        val louder = p.copy(clips = p.clips.mapIndexed { i, c -> if (i == 2) c.copy(volume = 1.5f) else c })
+        assertTrue(ExportManager.mergeContinuousPieces(louder).clips.size == 3)
+        // A fade between two pieces stays a cut.
+        val faded = p.copy(clips = p.clips.mapIndexed { i, c -> if (i == 0) c.copy(fadeOutMs = 500) else c })
+        assertTrue(ExportManager.mergeContinuousPieces(faded).clips.size == 2)
+        // Pieces of two different videos never merge.
+        val two = com.reelforge.editor.model.Project(
+            name = "two", clips = listOf(video("file:///a.mp4").copy(trimEndMs = 10_000), video("file:///b.mp4").copy(trimStartMs = 10_000)),
+        )
+        assertTrue(ExportManager.mergeContinuousPieces(two).clips.size == 2)
+    }
 }

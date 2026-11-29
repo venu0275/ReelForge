@@ -2636,6 +2636,7 @@ private fun ExportDialog(vm: EditorViewModel, project: Project, onClose: () -> U
                         vm.exportSecondsLeft?.let { left ->
                             Text(
                                 when {
+                                    left == STILL_WORKING -> "Still working on this part…"
                                     left < 60 -> "Less than a minute left"
                                     left < 120 -> "About 1 minute left"
                                     else -> "About ${left / 60} minutes left"

@@ -174,7 +174,7 @@ object ExportManager {
         shortSide: Int,
         fps: Int = DEFAULT_FRAME_RATE,
     ): Composition {
-        val project = withExportablePhotos(context, source)
+        val project = mergeContinuousPieces(withExportablePhotos(context, source))
         val (width, height) = outputSize(project.aspect, shortSide)
 
         // Image layers sit below text and stickers.
@@ -381,6 +381,37 @@ object ExportManager {
         project.music?.let { if (!readable(it.uri)) missing += it.title.ifBlank { "Music" } }
         project.audio.forEachIndexed { i, a -> if (!readable(a.uri)) missing += a.title.ifBlank { "Sound ${i + 1}" } }
         return missing.distinct()
+    }
+
+    /**
+     * Joins back-to-back pieces of the same video that a split left with identical settings
+     * (the second starts exactly where the first ends, nothing fades between them). The video
+     * looks the same, but the export no longer stops, seeks and restarts the phone's decoder
+     * at every such cut. Some phones' hardware decoders (seen on a MediaTek phone) stall at a
+     * cut like that, at the same point on every try. The project itself is not changed.
+     */
+    fun mergeContinuousPieces(project: Project): Project {
+        if (project.clips.size < 2) return project
+        fun sameSettings(a: Clip, b: Clip): Boolean {
+            fun normal(c: Clip) = c.copy(id = "", name = "", trimStartMs = 0, trimEndMs = 0, fadeInMs = 0, fadeOutMs = 0)
+            return normal(a) == normal(b)
+        }
+        val merged = mutableListOf<Clip>()
+        for (clip in project.clips) {
+            val last = merged.lastOrNull()
+            if (last != null &&
+                last.type == ClipType.VIDEO && clip.type == ClipType.VIDEO &&
+                last.uri == clip.uri &&
+                last.trimEndMs == clip.trimStartMs &&
+                last.fadeOutMs == 0L && clip.fadeInMs == 0L &&
+                sameSettings(last, clip)
+            ) {
+                merged[merged.lastIndex] = last.copy(trimEndMs = clip.trimEndMs, fadeOutMs = clip.fadeOutMs)
+            } else {
+                merged += clip
+            }
+        }
+        return if (merged.size == project.clips.size) project else project.copy(clips = merged)
     }
 
     /**

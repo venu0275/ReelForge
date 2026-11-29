@@ -135,6 +135,9 @@ private const val MAX_FRAMES = 400
 
 // Full-size photo stills kept for the preview (up to about 4 MB each).
 private const val MAX_STILLS = 16
+/** exportSecondsLeft when progress has stopped moving for a while. */
+const val STILL_WORKING = -1L
+
 // A failed export is tried this many times in all, each time with safer settings.
 private const val MAX_EXPORT_ATTEMPTS = 3
 
@@ -4544,16 +4547,27 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val holder = ProgressHolder()
                 val stall = StallGuard()
                 val startedAt = SystemClock.elapsedRealtime()
+                var lastMoveAt = startedAt
+                var lastPct = -1
                 exportSecondsLeft = null
                 while (export is ExportState.Running && transformer === t) {
                     val known = t.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE
                     if (known) {
                         export = ExportState.Running(holder.progress)
                         val pct = holder.progress
+                        val now = SystemClock.elapsedRealtime()
+                        if (pct != lastPct) {
+                            lastPct = pct
+                            lastMoveAt = now
+                        }
                         // From the pace so far; too unsteady to show in the first few percent.
-                        exportSecondsLeft = if (pct >= 3) {
-                            (SystemClock.elapsedRealtime() - startedAt) / 1000 * (100 - pct) / pct
-                        } else null
+                        // When progress has not moved for a while an estimate would only grow,
+                        // so the dialog says it is still working instead (STILL_WORKING).
+                        exportSecondsLeft = when {
+                            now - lastMoveAt > 20_000 -> STILL_WORKING
+                            pct >= 3 -> (now - startedAt) / 1000 * (100 - pct) / pct
+                            else -> null
+                        }
                     }
                     if (stall.check(if (known) holder.progress else -1)) {
                         // Stuck for minutes: stop it (cancel does not call onError) and retry.
