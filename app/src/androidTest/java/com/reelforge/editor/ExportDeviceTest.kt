@@ -22,6 +22,7 @@ import com.reelforge.editor.data.ProjectRepository
 import com.reelforge.editor.engine.EffectFactory
 import com.reelforge.editor.engine.ExportManager
 import com.reelforge.editor.model.AspectRatio
+import com.reelforge.editor.model.ProjectOps
 import com.reelforge.editor.model.AudioClip
 import com.reelforge.editor.model.AudioFx
 import com.reelforge.editor.model.Keyframe
@@ -188,6 +189,49 @@ class ExportDeviceTest {
             ),
         )
         return exportOk(project).file!!
+    }
+
+    /**
+     * A [durationMs] video with a keyframe only every [keyframeEverySec] seconds, like videos
+     * that went through WhatsApp. Cutting such a video anywhere but at a keyframe means decoding
+     * from the keyframe before the cut.
+     */
+    private fun longGopVideo(durationMs: Long, keyframeEverySec: Float): File {
+        val colors = listOf(Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW, Color.CYAN, Color.MAGENTA, Color.GRAY)
+        val pieceMs = 5_000L
+        val clips = (0 until (durationMs / pieceMs).toInt()).map { i ->
+            imageClip(photo("gop_$i", 640, 360, colors[i % colors.size]), pieceMs)
+        }
+        val project = Project(name = "gop", aspect = AspectRatio.LANDSCAPE, clips = clips)
+        val output = File(context.cacheDir, "gop_${System.nanoTime()}.mp4")
+        val latch = CountDownLatch(1)
+        var error: Exception? = null
+        val composition = ExportManager.buildComposition(context, project, 360)
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val t = ExportManager.transformerBuilder(context)
+                .setVideoMimeType(androidx.media3.common.MimeTypes.VIDEO_H264)
+                .setEncoderFactory(
+                    androidx.media3.transformer.DefaultEncoderFactory.Builder(context)
+                        .setRequestedVideoEncoderSettings(
+                            androidx.media3.transformer.VideoEncoderSettings.Builder()
+                                .setiFrameIntervalSeconds(keyframeEverySec)
+                                .build(),
+                        )
+                        .build(),
+                )
+                .addListener(object : Transformer.Listener {
+                    override fun onCompleted(composition: Composition, exportResult: ExportResult) = latch.countDown()
+                    override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                        error = exportException
+                        latch.countDown()
+                    }
+                })
+                .build()
+            t.start(composition, output.absolutePath)
+        }
+        assertTrue("long-GOP source not made in time", latch.await(300, TimeUnit.SECONDS))
+        assertNull("long-GOP source failed: $error", error)
+        return output
     }
 
     private fun videoClip(file: File): Clip {
@@ -1151,6 +1195,35 @@ class ExportDeviceTest {
         val outcome = export(Project(name = "missing", clips = listOf(clip)), timeoutSec = 60)
         assertNull(outcome.file)
         assertTrue("expected an export error but got ${outcome.error}", outcome.error is ExportException)
+    }
+
+    /**
+     * Reproduces a user report: one long video split many times, some pieces deleted and others
+     * trimmed. It exported fine unedited, but after these edits the export stopped at the same
+     * percent on every try.
+     */
+    @Test
+    fun oneVideoSplitManyTimesWithPiecesDeleted_exports() {
+        var project = Project(name = "many_splits", clips = listOf(videoClip(longGopVideo(70_000, 10f))))
+        // The user's cuts, in the order made (times on the timeline at that moment).
+        for (at in listOf(3_500L, 5_700L, 10_000L, 13_000L, 14_300L, 16_100L, 19_100L, 36_200L, 43_500L, 55_000L)) {
+            project = ProjectOps.split(project, at) ?: project
+        }
+        assertTrue("split into pieces, got ${project.clips.size}", project.clips.size >= 8)
+        // Delete a few pieces and trim a couple more, as in the recording.
+        project = ProjectOps.delete(project, project.clips[1].id)
+        project = ProjectOps.delete(project, project.clips[3].id)
+        project = ProjectOps.trimEnd(project, project.clips[2].id, -700)
+        project = ProjectOps.trimStart(project, project.clips[4].id, 1_100)
+        val expected = project.durationMs
+        log("many splits: ${project.clips.size} pieces, ${expected} ms: " +
+            project.clips.joinToString { "${it.trimStartMs}-${it.trimEndMs}" })
+
+        val outcome = export(project, shortSide = 720, timeoutSec = 600)
+        val error = outcome.error
+        if (error is ExportException) fail("export failed with ${error.errorCodeName}: ${error.message}")
+        if (error != null) fail("export failed: $error")
+        assertNear("duration", expected, inspect(outcome.file!!).durationMs, 1_000)
     }
 
     /** Positive: a project whose files are all there passes the check before export. */
