@@ -25,12 +25,13 @@ import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.Brightness
 import androidx.media3.effect.Contrast
 import androidx.media3.effect.HslAdjustment
-import androidx.media3.effect.OverlaySettings
+import androidx.media3.common.OverlaySettings
+import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.effect.RgbAdjustment
 import androidx.media3.effect.RgbFilter
 import androidx.media3.effect.RgbMatrix
 import androidx.media3.effect.ScaleAndRotateTransformation
-import androidx.media3.effect.VideoCompositorSettings
+import androidx.media3.common.VideoCompositorSettings
 import com.reelforge.editor.model.Background
 import com.reelforge.editor.model.Clip
 import com.reelforge.editor.model.ClipFraming
@@ -183,7 +184,7 @@ class TimedBitmapOverlay(
     /** For animated buttons: the picture a given number of ms after it appears. */
     private val frameAt: ((Long) -> Bitmap)? = null,
 ) : BitmapOverlay() {
-    private val hidden: OverlaySettings = OverlaySettings.Builder().setAlphaScale(0f).build()
+    private val hidden: OverlaySettings = StaticOverlaySettings.Builder().setAlphaScale(0f).build()
     private var baseUs = C.TIME_UNSET
 
     private fun relative(presentationTimeUs: Long): Long {
@@ -223,7 +224,7 @@ class TimedBitmapOverlay(
             px = (x + (x2 - x) * progress + anim.dx).coerceIn(-1f, 1f)
             py = (y + (y2 - y) * progress).coerceIn(-1f, 1f)
         }
-        return OverlaySettings.Builder()
+        return StaticOverlaySettings.Builder()
             .setBackgroundFrameAnchor(px, (py + anim.dy).coerceIn(-1f, 1f))
             .setOverlayFrameAnchor(px, py)
             .setScale(scale, scale)
@@ -602,10 +603,10 @@ class LayerCompositorSettings(
     private val height: Int,
     private val layers: List<LayerPlacement>,
 ) : VideoCompositorSettings {
-    private val base: OverlaySettings = OverlaySettings.Builder().build()
-    private val hidden: OverlaySettings = OverlaySettings.Builder().setAlphaScale(0f).build()
+    private val base: OverlaySettings = StaticOverlaySettings.Builder().build()
+    private val hidden: OverlaySettings = StaticOverlaySettings.Builder().setAlphaScale(0f).build()
     private val shown: List<OverlaySettings> = layers.map {
-        OverlaySettings.Builder()
+        StaticOverlaySettings.Builder()
             .setBackgroundFrameAnchor(it.x.coerceIn(-1f, 1f), it.y.coerceIn(-1f, 1f))
             .setOverlayFrameAnchor(it.x.coerceIn(-1f, 1f), it.y.coerceIn(-1f, 1f))
             .setAlphaScale(it.opacity.coerceIn(0f, 1f))
@@ -625,7 +626,7 @@ class LayerCompositorSettings(
             layer.keyframes, (presentationTimeUs - layer.startUs) / 1000, layer.keyframes.first()
         )
         val scale = pose.scale.coerceIn(0.05f, 10f)
-        return OverlaySettings.Builder()
+        return StaticOverlaySettings.Builder()
             .setBackgroundFrameAnchor(pose.x.coerceIn(-1f, 1f), pose.y.coerceIn(-1f, 1f))
             .setOverlayFrameAnchor(pose.x.coerceIn(-1f, 1f), pose.y.coerceIn(-1f, 1f))
             .setScale(scale, scale)
